@@ -19,6 +19,7 @@ import (
 
 	"github.com/GottZ/ctx/internal/config"
 	"github.com/GottZ/ctx/internal/settings"
+	"github.com/GottZ/ctx/internal/testtree"
 )
 
 // TestBeyondHomeKeysAreTheOnesReadBeyondTheHome: a setting a tenant can set
@@ -327,7 +328,7 @@ func moduleDirs(t *testing.T) []string {
 	t.Helper()
 	var dirs []string
 	for _, root := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join("../..", root), func(p string, d os.DirEntry, err error) error {
+		err := testtree.WalkDir(filepath.Join("../..", root), func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}
