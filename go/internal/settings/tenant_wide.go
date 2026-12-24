@@ -53,8 +53,10 @@ func TenantWideKeys() []string { return slices.Clone(tenantWideKeys) }
 //   - the configuration of a tenant's first scope is the one its background
 //     runs with (events.backgroundTenantFor): the scopes the dream, the guard's
 //     verdicts and the digest read, the scope the daily report, the digest and
-//     the sensitivity audit work at, the back-off of the dream, and whether its
-//     calls about credentials are stored with their bodies;
+//     the sensitivity audit work at, the back-off of the dream, whether its
+//     calls about credentials are stored with their bodies, and the context
+//     window its prompts are planned against on an external row that declares
+//     none;
 //   - webhook.rate_limit counts for the deliveries to the projects of the
 //     scope, which carry no key;
 //   - pool.default_query_sensitivity counts for the model API's requests of the
@@ -68,6 +70,7 @@ var beyondHomeKeys = []string{
 	"dream.backoff_mode", "dream.backoff_factor", "dream.backoff_grace",
 	"dream.backoff_cap", "dream.backoff_min", "dream.backoff_inert_offset",
 	"webhook.rate_limit", "pool.default_query_sensitivity",
+	"pool.external_num_ctx_fallback",
 }
 
 // BeyondHome reports whether a row on key at a scope counts for more than the

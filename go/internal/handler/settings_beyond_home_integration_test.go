@@ -41,6 +41,7 @@ var bhSettings = []struct {
 	{"dream.backoff_inert_offset", 9, 1},
 	{"webhook.rate_limit", 1, 50},
 	{"pool.default_query_sensitivity", "internal", "credentials"},
+	{"pool.external_num_ctx_fallback", 512, 131072},
 }
 
 // TestBeyondHomeRowOfAKeyHomedInAnotherTenantsScope: the key neither sets nor
