@@ -925,10 +925,11 @@ func readLayout(fsys fs.FS, top []fs.DirEntry) (packLayout, []Finding, error) {
 }
 
 // validateBlocks judges the files of blocks/ against the manifest and the
-// format, and returns the ids of the blocks it could read. Both directions
-// matter: a file the manifest does not list, and a manifest line whose file is
-// missing, are both findings — otherwise a pack could hide a block from the
-// importer's completeness check.
+// format, and returns the ids of the blocks the manifest names: a block with a
+// fault is in the pack all the same, and a link to it leads somewhere. Both
+// directions matter: a file the manifest does not list, and a manifest line
+// whose file is missing, are both findings — otherwise a pack could hide a
+// block from the importer's completeness check.
 func validateBlocks(fsys fs.FS, man Manifest, layout packLayout, lim Limits) (map[string]bool, []Finding, error) {
 	ids := map[string]bool{}
 	var out []Finding
@@ -979,6 +980,7 @@ func validateBlocks(fsys fs.FS, man Manifest, layout packLayout, lim Limits) (ma
 			continue
 		}
 		judged[e.File] = true
+		ids[blockID(e.File)] = true
 		kind, present := layout.blockFiles[e.File]
 		if !present {
 			out = append(out, Finding{Code: "file_missing", File: e.File,
@@ -989,42 +991,38 @@ func validateBlocks(fsys fs.FS, man Manifest, layout packLayout, lim Limits) (ma
 			out = append(out, refusal(e.File, kind))
 			continue
 		}
-		id, findings, blockErr := validateBlock(fsys, e, lim, ceiling, seenIdentity)
+		findings, blockErr := validateBlock(fsys, e, lim, ceiling, seenIdentity)
 		out = append(out, findings...)
 		if blockErr != nil {
 			return ids, out, blockErr
-		}
-		if id != "" {
-			ids[id] = true
 		}
 	}
 	return ids, out, nil
 }
 
+// blockID is the id in the name of a block file (fileRe).
+func blockID(file string) string { return fileRe.FindStringSubmatch(file)[1] }
+
 // validateBlock checks the file behind one manifest line: its hash, its
 // frontmatter, the caps, its id against the file name, its level against the
-// pack's ceiling, and that no earlier block has its (category, title). It
-// returns the block's id when the header gave a valid one.
-func validateBlock(fsys fs.FS, e ManifestEntry, lim Limits, ceiling int, seenIdentity map[string]string) (string, []Finding, error) {
+// pack's ceiling, and that no earlier block has its (category, title).
+func validateBlock(fsys fs.FS, e ManifestEntry, lim Limits, ceiling int, seenIdentity map[string]string) ([]Finding, error) {
 	var out []Finding
-	stem := fileRe.FindStringSubmatch(e.File)[1]
 	data, tooLarge, nul, readErr := readBlock(fsys, e.File, lim.FileBytes)
 	if readErr != nil {
 		if errors.Is(readErr, fs.ErrNotExist) {
-			return "", append(out, Finding{Code: "file_missing", File: e.File, Detail: readErr.Error()}), nil
+			return append(out, Finding{Code: "file_missing", File: e.File, Detail: readErr.Error()}), nil
 		}
 		// A permission or I/O error is the environment, not the pack: the CLI
 		// turns this into exit 1, the same way an unreadable pack.json does.
-		return "", out, fmt.Errorf("%s: %w", e.File, readErr)
+		return out, fmt.Errorf("%s: %w", e.File, readErr)
 	}
 	if tooLarge {
-		// The block is in the pack and was not read: its id is the file's,
-		// so that a link to it is not reported as leading nowhere.
-		return stem, append(out, Finding{Code: "file_too_large", File: e.File,
+		return append(out, Finding{Code: "file_too_large", File: e.File,
 			Detail: fmt.Sprintf("more than the %d bytes this run reads of it", lim.FileBytes)}), nil
 	}
 	if nul {
-		return "", append(out, Finding{Code: "content_nul", File: e.File,
+		return append(out, Finding{Code: "content_nul", File: e.File,
 			Detail: "the file carries a NUL byte and is not read further"}), nil
 	}
 	sum := sha256.Sum256(data)
@@ -1036,7 +1034,7 @@ func validateBlock(fsys fs.FS, e ManifestEntry, lim Limits, ceiling int, seenIde
 	// as JSON strings, where an invalid byte would be rewritten as U+FFFD and
 	// the file would no longer match its hash.
 	if !utf8.Valid(data) {
-		return "", append(out, Finding{Code: "frontmatter_invalid", File: e.File,
+		return append(out, Finding{Code: "frontmatter_invalid", File: e.File,
 			Detail: "block file is not valid UTF-8 — invalid bytes would be rewritten (U+FFFD) on import and no longer match the manifest hash"}), nil
 	}
 	var fm Frontmatter
@@ -1047,21 +1045,17 @@ func validateBlock(fsys fs.FS, e ManifestEntry, lim Limits, ceiling int, seenIde
 	if parsed, body, parseErr := ParseFrontmatter(data); parseErr == nil {
 		fm, content = parsed, body
 	} else {
-		return "", append(out, Finding{Code: "frontmatter_invalid", File: e.File, Detail: parseErr.Error()}), nil
+		return append(out, Finding{Code: "frontmatter_invalid", File: e.File, Detail: parseErr.Error()}), nil
 	}
 	for _, f := range validateFrontmatter(fm, content) {
 		f.File = e.File
 		out = append(out, f)
 	}
-	id := ""
-	switch {
-	case headerHasForbidden(fm.ID) || !uuidRe.MatchString(fm.ID):
-		// id_invalid or frontmatter_invalid, reported by validateFrontmatter.
-	case fm.ID != stem:
+	// An id that is no UUID is id_invalid or frontmatter_invalid, reported by
+	// validateFrontmatter.
+	if stem := blockID(e.File); fm.ID != stem && !headerHasForbidden(fm.ID) && uuidRe.MatchString(fm.ID) {
 		out = append(out, Finding{Code: "id_mismatch", File: e.File,
 			Detail: fmt.Sprintf("frontmatter id %q, file name says %q", fm.ID, stem)})
-	default:
-		id = fm.ID
 	}
 	if rank := levelRank(fm.Sensitivity); rank >= 0 && ceiling >= 0 && rank > ceiling {
 		out = append(out, Finding{Code: "sensitivity_above_ceiling", File: e.File,
@@ -1074,7 +1068,7 @@ func validateBlock(fsys fs.FS, e ManifestEntry, lim Limits, ceiling int, seenIde
 	} else {
 		seenIdentity[key] = e.File
 	}
-	return id, out, nil
+	return out, nil
 }
 
 // validateLinks judges links.jsonl against the manifest and the blocks: the

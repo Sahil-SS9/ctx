@@ -1083,14 +1083,33 @@ func TestVerifyLinks(t *testing.T) {
 			t.Fatalf("ended %v, rest %v in %v", ended, rest, rep.Findings)
 		}
 	})
-	// A link to a block that is over the bound is not reported as leading
-	// nowhere: the block is in the pack and was not read.
-	t.Run("a_link_to_a_block_over_the_bound", func(t *testing.T) {
-		f := with(link(idA, idB, ""))
-		f.files[blockPath(idB)] = block(idB, "infrastructure", "Vaultwarden-Backup", "", strings.Repeat("x", 64<<10))
-		rep := verifyDirWithin(t, f.write(t), Limits{FileBytes: 8 << 10})
-		wantOnly(t, rep, "file_too_large")
-	})
+	// A link to a block of the pack is not reported as leading nowhere because
+	// the block has a fault of its own: the manifest names the pack's blocks.
+	// The link's other end is not in the pack, so this end alone decides.
+	for name, tc := range map[string]struct {
+		bend func(f *fixture)
+		lim  Limits
+		want string
+	}{
+		"over_the_bound": {bend: func(f *fixture) {
+			f.files[blockPath(idB)] = block(idB, "infrastructure", "Vaultwarden-Backup", "", strings.Repeat("x", 64<<10))
+		}, lim: Limits{FileBytes: 8 << 10}, want: "file_too_large"},
+		"with_a_NUL": {bend: func(f *fixture) {
+			f.files[blockPath(idB)] = block(idB, "infrastructure", "Vaultwarden-Backup", "", "a\x00b\n")
+		}, want: "content_nul"},
+		"with_a_faulty_header": {bend: func(f *fixture) {
+			f.files[blockPath(idB)] = block(idB, "infrastructure", "Vaultwarden-Backup", "owner: x\n", "x\n")
+		}, want: "frontmatter_invalid"},
+		"not_UTF-8": {bend: func(f *fixture) {
+			f.files[blockPath(idB)] = block(idB, "infrastructure", "Vaultwarden-Backup", "", "x\xff\n")
+		}, want: "frontmatter_invalid"},
+	} {
+		t.Run("a_link_to_a_block_"+name, func(t *testing.T) {
+			f := with(link(idB, idOther, ""))
+			tc.bend(f)
+			wantOnly(t, verifyDirWithin(t, f.write(t), tc.lim), tc.want)
+		})
+	}
 	t.Run("sparse_file", func(t *testing.T) {
 		f := with("")
 		f.before = func(m *Manifest) { m.LinksSHA256 = sha("claimed") }
